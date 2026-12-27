@@ -104,23 +104,52 @@ function formatNdaTimeUtc(dateInput) {
   return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())} UTC`;
 }
 
+const istFormat = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
+/**
+ * A moment as the NDA prints it, in Indian Standard Time. The date belongs to the
+ * time: from 18:30 UTC on it is already the next day in India.
+ */
+function formatNdaIst(dateInput) {
+  const parts = Object.fromEntries(
+    istFormat.formatToParts(parseUtcDateInput(dateInput)).map(({ type, value }) => [type, value])
+  );
+  return {
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    time: `${parts.hour}:${parts.minute}:${parts.second} IST`,
+  };
+}
+
 function buildNdaValidityMetadata(signedAtInput, validUntilInput = null) {
   const signedAtDate = parseUtcDateInput(signedAtInput);
   const validUntilDate =
     validUntilInput !== null && validUntilInput !== undefined && validUntilInput !== ''
       ? parseUtcDateInput(validUntilInput)
       : computeNdaValidUntil(signedAtDate);
+  const signingIst = formatNdaIst(signedAtDate);
 
   return {
     signedAtDate,
     signedAtIso: signedAtDate.toISOString(),
     signedDateIso: formatNdaIsoDate(signedAtDate),
     signedTimeUtc: formatNdaTimeUtc(signedAtDate),
-    signedDisplayDate: formatNdaDateHuman(signedAtDate),
+    signedDateIst: signingIst.date,
+    signedTimeIst: signingIst.time,
+    // Shown in the document next to the signing time, so in the same time zone
+    signedDisplayDate: formatNdaDateHuman(signingIst.date),
     validUntilDate,
     validUntilIso: validUntilDate.toISOString(),
     validUntilDateIso: formatNdaIsoDate(validUntilDate),
-    validUntilDisplayDate: formatNdaDateHuman(validUntilDate),
+    validUntilDisplayDate: formatNdaDateHuman(formatNdaIst(validUntilDate).date),
   };
 }
 
@@ -132,6 +161,7 @@ module.exports = {
   formatNdaDateHuman,
   formatNdaIsoDate,
   formatNdaTimeUtc,
+  formatNdaIst,
   buildNdaValidityMetadata,
 };
 
