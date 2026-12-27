@@ -9,6 +9,7 @@ const CHAT_EVENTS_CHANNEL = 'community-chat:events';
 const communityKey = (communityId) => `community:${communityId}`;
 const chatroomKey = (chatroomId) => `chatroom:${chatroomId}`;
 const userKey = (userId) => `user:${userId}`;
+const likesReceivedKey = (userId) => `likes-received:${userId}`;
 
 /** Applies an event to the sockets connected to this instance. */
 function dispatchChatEvent({ target, event, payload, leave, disconnect }) {
@@ -64,7 +65,9 @@ module.exports = {
   communityKey,
   chatroomKey,
   userKey,
+  likesReceivedKey,
   dispatchChatEvent,
+  publishChatEvent,
   emitToChatroom,
   emitToCommunity,
   closeChatroom,

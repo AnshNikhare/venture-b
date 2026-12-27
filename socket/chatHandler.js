@@ -11,7 +11,9 @@ const { preferencesAllow } = require('../utilities/notificationUtils');
 const { getMentionedIds } = require('../utilities/mentions');
 const { checkCommunityMembership } = require('../middleware/communityMemberCheck');
 const chatrooms = require('../models/chatroomModel');
-const { communityKey, chatroomKey, userKey, emitToChatroom } = require('./chatEvents');
+const { communityKey, chatroomKey, userKey, likesReceivedKey, emitToChatroom } = require('./chatEvents');
+const { parseId } = require('../utilities/likes');
+const { announceLikesReceived } = require('../utilities/likesReceived');
 
 const { ChatError } = chatrooms;
 
@@ -329,6 +331,22 @@ const setupChatHandlers = (io) => {
       const isOnline = userCommunities[targetId]?.size > 0;
       socket.emit('userStatus', { userId: targetId, status: isOnline ? 'online' : 'offline' });
     });
+
+    // The likes received on the profile this socket looks at, one at a time
+    const unwatchLikesReceived = () => {
+      for (const key of [...socket.rooms]) {
+        if (key.startsWith(likesReceivedKey(''))) socket.leave(key);
+      }
+    };
+    on('watchLikesReceived', ({ userId: profileId }) => {
+      unwatchLikesReceived();
+      const id = parseId(String(profileId));
+      if (!id) return;
+      // Join before the total is read, so that no change falls in between
+      socket.join(likesReceivedKey(id));
+      announceLikesReceived(id);
+    });
+    on('unwatchLikesReceived', unwatchLikesReceived);
 
     socket.on('disconnect', () => {
       if (!userCommunities[userId]) return;

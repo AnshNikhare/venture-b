@@ -6,6 +6,7 @@ const { parseId, setLike } = require('../utilities/likes');
 const { randomUUID } = require('crypto');
 const { canSeePost, filterWhoCanSee } = require('../utilities/postAccess');
 const { authorDesignationColumns } = require('../utilities/authorColumns');
+const { announceLikesReceived } = require('../utilities/likesReceived');
 const { getUserCommunityRole } = require('../models/communityAccessModel');
 
 // What the viewer ($1) did with each post. Every post list returns both, so that
@@ -248,6 +249,8 @@ exports.toggleLike = async (req, res) => {
     const { liked, changed, item: post } = result;
 
     res.json({ liked, likes: post.likes });
+
+    if (changed) announceLikesReceived(post.author_id);
 
     // Only notify about a new like, and not about liking one's own post. The response is not held up for it.
     if (liked && changed && post.author_id !== userId) notifyPostLiked(post, postId, userId);
@@ -546,6 +549,7 @@ exports.deletePost = async (req, res) => {
     await pool.query('DELETE FROM posts WHERE id = $1', [postId]);
 
     res.json({ message: 'Post deleted successfully' });
+    announceLikesReceived(userId);
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Server error' });

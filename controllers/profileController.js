@@ -3,6 +3,7 @@ const { revokeUserAccessTokens } = require('../utilities/tokenRevocation');
 const { disconnectUser } = require('../socket/chatEvents');
 const { endUserSessions } = require('../utilities/endUserSessions');
 const { validateFullName } = require('../utilities/fullNameUtils');
+const { likesReceivedSql, announceLikesReceived } = require('../utilities/likesReceived');
 const bcrypt = require('bcrypt');
 const { SELF_SELECTABLE_ROLES, isSelfSelectableRole } = require('../utilities/userRoles');
 const pool = require('../db');
@@ -87,7 +88,7 @@ exports.getPublicProfile = async (req, res) => {
   }
   try {
     const result = await pool.query(
-      `SELECT id, COALESCE(NULLIF(TRIM(full_name), ''), username) AS full_name, username, role, company_name, industry, years_experience, bio, location, avatar_url, show_activity, allow_mentions FROM users WHERE id=$1`,
+      `SELECT id, COALESCE(NULLIF(TRIM(full_name), ''), username) AS full_name, username, role, company_name, industry, years_experience, bio, location, avatar_url, show_activity, allow_mentions, ${likesReceivedSql('users.id')} AS likes_received FROM users WHERE id=$1`,
       [userId]
     );
     const user = result.rows[0];
@@ -245,6 +246,7 @@ exports.deleteAccount = async (req, res) => {
   const userId = req.user.userId;
   const client = await pool.connect();
   let failed = false;
+  let likedAuthors = []; // their likes received go down
 
   try {
     await client.query('BEGIN');
@@ -280,10 +282,11 @@ exports.deleteAccount = async (req, res) => {
 
     // 3. Remove post likes and decrement post like count
     const { rows: likedPosts } = await client.query(
-      'SELECT post_id FROM post_likes WHERE user_id = $1',
+      'SELECT post_id, author_id FROM post_likes JOIN posts ON posts.id = post_id WHERE user_id = $1',
       [userId]
     );
 
+    likedAuthors = [...new Set(likedPosts.map((post) => post.author_id))];
     for (const { post_id } of likedPosts) {
       await client.query(
         'UPDATE posts SET likes = GREATEST(likes - 1, 0) WHERE id = $1',
@@ -341,6 +344,7 @@ exports.deleteAccount = async (req, res) => {
   try {
     await revokeUserAccessTokens(userId);
     await disconnectUser(userId);
+    likedAuthors.forEach(announceLikesReceived);
 
     res.clearCookie('refreshToken', {
       httpOnly: true,
