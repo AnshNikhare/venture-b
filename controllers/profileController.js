@@ -5,9 +5,9 @@ const { endUserSessions } = require('../utilities/endUserSessions');
 const { validateFullName } = require('../utilities/fullNameUtils');
 const { likesReceivedSql, announceLikesReceived } = require('../utilities/likesReceived');
 const bcrypt = require('bcrypt');
-const { SELF_SELECTABLE_ROLES, isSelfSelectableRole } = require('../utilities/userRoles');
+const { SELF_SELECTABLE_ROLES, isSelfSelectableRole, isBlank, missingForRole, isRequiredForRole } = require('../utilities/userRoles');
 const pool = require('../db');
-const { endTransaction } = require('../utilities/transaction');
+const { inTransaction, endTransaction } = require('../utilities/transaction');
 
 const ensurePrivacyColumns = async () => {
   try {
@@ -105,53 +105,72 @@ exports.getPublicProfile = async (req, res) => {
   }
 };
 
+const ROLE_COLUMNS = ['company_name', 'industry', 'years_experience'];
+
+/** The columns of a profile update. What the request leaves out stays as it is. */
+function mergeProfile(stored, submitted, role) {
+  const next = { role };
+  for (const [column, value] of Object.entries(submitted)) {
+    // The form of another role does not show this field, so an empty value is no wish to clear it
+    const hidden = ROLE_COLUMNS.includes(column) && !isRequiredForRole(role, column);
+    next[column] = value === undefined || (hidden && isBlank(value)) ? stored[column] : value;
+  }
+  return next;
+}
+
 exports.updateProfile = async (req, res) => {
   try {
-    const { fullName, full_name, username, role, companyName, industry, yearsExperience, bio, location } = req.body;
+    const { fullName, full_name, username, role, companyName, industry, yearsExperience, bio, location } = req.body || {};
     const submittedFullName = fullName !== undefined ? fullName : (full_name !== undefined ? full_name : username);
 
-    const currentUserResult = await pool.query(
-      'SELECT id, COALESCE(NULLIF(TRIM(full_name), \'\'), username) AS full_name, username, role FROM users WHERE id = $1',
-      [req.user.userId]
-    );
-    const currentUser = currentUserResult.rows[0];
-    if (!currentUser) {
-      return res.status(404).json({ message: 'User not found' });
-    }
+    // Reads, checks and saves as one step: simultaneous updates of one account follow one another
+    const { status = 200, body } = await inTransaction(async (client) => {
+      const { rows: [currentUser] } = await client.query(
+        `SELECT id, COALESCE(NULLIF(TRIM(full_name), ''), username) AS full_name, username, role,
+           company_name, industry, years_experience, bio, location
+         FROM users WHERE id = $1 FOR UPDATE`,
+        [req.user.userId]
+      );
+      if (!currentUser) return { status: 404, body: { message: 'User not found' } };
 
-    // A role nobody can choose (such as admin) is kept as long as it is not changed
-    const nextRole = role === undefined || role === null || role === '' ? currentUser.role : role;
-    if (nextRole !== currentUser.role && !isSelfSelectableRole(nextRole)) {
-      return res.status(400).json({
-        message: `Role must be one of: ${SELF_SELECTABLE_ROLES.join(', ')}.`,
-        error: { code: 'INVALID_ROLE' },
-      });
-    }
-
-    let nextFullName = currentUser.full_name || currentUser.username;
-    if (submittedFullName !== undefined) {
-      const validation = validateFullName(submittedFullName);
-      if (!validation.isValid) {
-        return res.status(400).json({
-          message: validation.message,
-          error: { code: validation.code },
-        });
+      // A role nobody can choose (such as admin) is kept as long as it is not changed
+      const nextRole = role === undefined || role === null || role === '' ? currentUser.role : role;
+      if (nextRole !== currentUser.role && !isSelfSelectableRole(nextRole)) {
+        return {
+          status: 400,
+          body: {
+            message: `Role must be one of: ${SELF_SELECTABLE_ROLES.join(', ')}.`,
+            error: { code: 'INVALID_ROLE' },
+          },
+        };
       }
-      nextFullName = validation.normalizedFullName;
-    }
 
-    const result = await pool.query(
-      `UPDATE users SET username=$1, full_name=$1, role=$2, company_name=$3, industry=$4, years_experience=$5, bio=$6, location=$7 WHERE id=$8 
-       RETURNING id, email, full_name, username, role, company_name, industry, years_experience, bio, location, avatar_url, address, contact_no, is_verified, show_activity, allow_mentions`,
-      [nextFullName, nextRole, companyName, industry, yearsExperience, bio, location, req.user.userId]
-    );
-    if (!result.rows[0]) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-    res.json({
-      ...result.rows[0],
-      fullName: result.rows[0].full_name,
+      let nextFullName = currentUser.full_name || currentUser.username;
+      if (submittedFullName !== undefined) {
+        const validation = validateFullName(submittedFullName);
+        if (!validation.isValid) {
+          return { status: 400, body: { message: validation.message, error: { code: validation.code } } };
+        }
+        nextFullName = validation.normalizedFullName;
+      }
+
+      // Only the new role decides what is required, never the one before
+      const next = mergeProfile(currentUser, {
+        company_name: companyName, industry, years_experience: yearsExperience, bio, location,
+      }, nextRole);
+      const missing = missingForRole(next);
+      if (missing) {
+        return { status: 400, body: { message: missing.message, error: { code: missing.code } } };
+      }
+
+      const { rows: [updated] } = await client.query(
+        `UPDATE users SET username=$1, full_name=$1, role=$2, company_name=$3, industry=$4, years_experience=$5, bio=$6, location=$7 WHERE id=$8 
+         RETURNING id, email, full_name, username, role, company_name, industry, years_experience, bio, location, avatar_url, address, contact_no, is_verified, show_activity, allow_mentions`,
+        [nextFullName, next.role, next.company_name, next.industry, next.years_experience, next.bio, next.location, req.user.userId]
+      );
+      return { body: { ...updated, fullName: updated.full_name } };
     });
+    res.status(status).json(body);
   } catch (err) {
     console.error('Error updating profile:', err);
     res.status(500).json({ message: 'Failed to update profile' });
