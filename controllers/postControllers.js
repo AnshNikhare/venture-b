@@ -5,6 +5,7 @@ const { retryOnConflict } = require('../utilities/transaction');
 const { parseId, setLike } = require('../utilities/likes');
 const { randomUUID } = require('crypto');
 const { canSeePost, filterWhoCanSee } = require('../utilities/postAccess');
+const { authorDesignationColumns } = require('../utilities/authorColumns');
 const { getUserCommunityRole } = require('../models/communityAccessModel');
 
 // What the viewer ($1) did with each post. Every post list returns both, so that
@@ -263,7 +264,7 @@ exports.getAllPosts = async (req, res) => {
       SELECT 
         posts.*, 
         COALESCE(NULLIF(TRIM(users.full_name), ''), users.username) AS author_name, 
-        users.avatar_url AS author_avatar,${VIEWER_STATE}
+        users.avatar_url AS author_avatar,${authorDesignationColumns('users')},${VIEWER_STATE}
       FROM posts
       LEFT JOIN users ON posts.author_id = users.id
       -- posts of a community are shown on its page
@@ -317,7 +318,7 @@ exports.getMyPosts = async (req, res) => {
         posts.*, 
         users.username AS author_name, 
         -- author_email omitted for security
-        users.avatar_url AS author_avatar,${VIEWER_STATE}
+        users.avatar_url AS author_avatar,${authorDesignationColumns('users')},${VIEWER_STATE}
       FROM posts
       LEFT JOIN users ON posts.author_id = users.id
       WHERE posts.author_id = $1
@@ -337,7 +338,7 @@ exports.getCommentedPosts = async (req, res) => {
       SELECT DISTINCT 
         posts.*, 
         users.username AS author_name, 
-        users.avatar_url AS author_avatar,${VIEWER_STATE}
+        users.avatar_url AS author_avatar,${authorDesignationColumns('users')},${VIEWER_STATE}
       FROM comments
       JOIN posts ON comments.post_id = posts.id
       LEFT JOIN users ON posts.author_id = users.id
@@ -358,7 +359,7 @@ exports.getLikedPosts = async (req, res) => {
       SELECT 
         posts.*, 
         users.username AS author_name,
-        users.avatar_url AS author_avatar,${VIEWER_STATE}
+        users.avatar_url AS author_avatar,${authorDesignationColumns('users')},${VIEWER_STATE}
       FROM post_likes
       JOIN posts ON post_likes.post_id = posts.id
       LEFT JOIN users ON posts.author_id = users.id
@@ -377,7 +378,7 @@ exports.getBookmarks = async (req, res) => {
   try {
     const result = await pool.query(
       `SELECT posts.*, users.username AS author_name, 
-       users.avatar_url AS author_avatar,${VIEWER_STATE}
+       users.avatar_url AS author_avatar,${authorDesignationColumns('users')},${VIEWER_STATE}
        FROM post_bookmarks
        JOIN posts ON post_bookmarks.post_id = posts.id
        LEFT JOIN users ON posts.author_id = users.id
@@ -444,7 +445,9 @@ exports.getPostById = async (req, res) => {
   if (!postId) return res.status(404).json({ error: 'Post not found' });
   try {
     const result = await pool.query(
-      `SELECT posts.*,${VIEWER_STATE} FROM posts WHERE id = $2 AND ${canSeePost('posts', '$1')}`,
+      `SELECT posts.*,${authorDesignationColumns('users')},${VIEWER_STATE}
+       FROM posts LEFT JOIN users ON posts.author_id = users.id
+       WHERE posts.id = $2 AND ${canSeePost('posts', '$1')}`,
       [req.user.userId, postId]
     );
 
@@ -469,7 +472,7 @@ exports.getUserPostViews = async (req, res) => {
         pv.timestamp AS viewed_at,
         u.id AS author_id,
         COALESCE(NULLIF(TRIM(u.full_name), ''), u.username) AS author_name,
-        u.avatar_url AS author_avatar,${VIEWER_STATE}
+        u.avatar_url AS author_avatar,${authorDesignationColumns('u')},${VIEWER_STATE}
       FROM post_views pv
       JOIN posts ON pv.post_id = posts.id
       JOIN users u ON posts.author_id = u.id
@@ -497,7 +500,7 @@ exports.getPublicProfilePosts = async (req, res) => {
         posts.*, 
         users.username AS author_name, 
         -- author_email omitted for security
-        users.avatar_url AS author_avatar,${VIEWER_STATE}
+        users.avatar_url AS author_avatar,${authorDesignationColumns('users')},${VIEWER_STATE}
       FROM posts
       LEFT JOIN users ON posts.author_id = users.id
       WHERE posts.author_id = $2 AND ${canSeePost('posts', '$1')}

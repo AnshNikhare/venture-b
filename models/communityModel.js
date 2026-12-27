@@ -1,5 +1,6 @@
 const pool = require('../db');
 const { canSeePost } = require('../utilities/postAccess');
+const { authorDesignationColumns } = require('../utilities/authorColumns');
 
 // Counted from the memberships. Replaces the stored counter of c.*, which can drift.
 const MEMBER_COUNT = '(SELECT COUNT(*) FROM community_members m WHERE m.community_id = c.id)::int AS members';
@@ -168,7 +169,7 @@ exports.getCommunityPosts = async (community, viewerId, { isMember }) => {
     SELECT
       p.*,
       u.username AS author_name,
-      u.avatar_url AS author_avatar,
+      u.avatar_url AS author_avatar,${authorDesignationColumns('u')},
       EXISTS (SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = $2) AS liked,
       EXISTS (SELECT 1 FROM post_bookmarks pb WHERE pb.post_id = p.id AND pb.user_id = $2) AS bookmarked
     FROM
