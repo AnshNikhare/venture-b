@@ -72,4 +72,15 @@ router.post('/upload-avatar', authMiddleware, upload.single('avatar'), async (re
   }
 });
 
+// Back to the initials. The file stays in storage, and the next upload replaces it.
+router.delete('/', authMiddleware, async (req, res) => {
+  try {
+    await pool.query('UPDATE users SET avatar_url = NULL WHERE id = $1', [req.user.userId]);
+    res.json({ message: 'Avatar removed successfully', url: null });
+  } catch (err) {
+    console.error('Avatar removal error:', err);
+    res.status(500).json({ error: 'Failed to remove avatar' });
+  }
+});
+
 module.exports = router;
